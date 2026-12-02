@@ -1,7 +1,7 @@
 using System;
 using CampusParticular.Modulos.Autenticacion; 
 
-namespace CampusParticular.Modulos.Usuarios.Persistencia;
+namespace CampusParticular.Modulos.Autenticacion;
 
 public interface ISesionRepositorio
 {

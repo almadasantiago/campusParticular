@@ -22,6 +22,11 @@ public sealed class UsuarioRepositorio(CampusDbContext dbContext): IUsuarioRepos
         return await dbContext.Usuarios.
             AsNoTracking().FirstOrDefaultAsync(u => u.CorreoElectronico == correoElectronico,ct);
     }
+    public async Task<Usuario?> BuscarUsuarioParaLoginAsync(string correoElectronico, CancellationToken ct)
+    {
+        return await dbContext.Usuarios
+            .SingleOrDefaultAsync(u => u.CorreoElectronico == correoElectronico, ct);
+    }
     public async Task<Usuario?> BuscarUsuarioPorNombreOApellidoAsync(string Nombre, string Apellido, CancellationToken ct)
     {
         return await dbContext.Usuarios.

@@ -228,6 +228,101 @@ La división de responsabilidades queda de la siguiente manera: el service o la
 entidad detecta y lanza el error, el controller permite que se propague y el
 handler global lo captura y lo traduce a una respuesta HTTP.
 
+### Autenticación y autorización
+
+El backend utiliza autenticación JWT Bearer. Un access token válido identifica
+al usuario mediante claims y ASP.NET Core construye `HttpContext.User` en cada
+petición. Los claims emitidos actualmente incluyen el identificador del
+usuario, correo electrónico, rol y un identificador único del token (`jti`).
+
+La configuración JWT se toma desde la sección `Jwt` de `appsettings.json`:
+
+- `Issuer`: emisor esperado del token.
+- `Audience`: aplicación destinataria.
+- `DuracionMinutos`: vigencia del access token.
+- `SigningKey`: clave de firma; no se versiona en `appsettings.json` y debe
+  proporcionarse mediante User Secrets en desarrollo o un gestor de secretos
+  en producción.
+
+La API valida la firma, emisor, audiencia y expiración. En el pipeline,
+`UseAuthentication()` se ejecuta antes de `UseAuthorization()`.
+
+La autorización se expresa mediante políticas. `GestionarUsuarios` requiere el
+rol `Admin`, mientras que `DictarCursos` admite `Admin` o `Profesor`. Las reglas
+que dependen del recurso o del dominio, por ejemplo impedir que un usuario
+cambie su propio rol, permanecen en los services o entidades. `IUserActual`
+expone de forma abstracta el identificador del usuario autenticado sin acoplar
+los services directamente a `HttpContext`.
+
+### Login y persistencia de sesiones
+
+`AuthService.LoginAsync` normaliza el correo, verifica el hash de la contraseña
+y rechaza con una respuesta genérica tanto las credenciales inválidas como los
+usuarios desactivados, evitando revelar el estado de una cuenta. Si el login es
+correcto:
+
+1. Se genera un access token JWT de corta duración.
+2. Se genera criptográficamente un refresh token.
+3. Se almacena únicamente el hash SHA-256 del refresh token.
+4. Se crea una `UserSesion` asociada al usuario y a una familia de tokens.
+5. Se devuelve un `LoginResult` con el access token y el refresh token. El
+   futuro controller deberá devolver el access token en el cuerpo y colocar el
+   refresh token en una cookie `HttpOnly`, `Secure` y con `SameSite` explícito.
+
+La entidad `UserSesion` conserva el usuario, familia, hash, creación,
+expiración, revocación, reemplazo y motivo de revocación. Esto permite mantener
+varias sesiones por usuario sin almacenar refresh tokens utilizables en la
+base de datos.
+
+Los intentos fallidos se registran sobre el usuario mediante una consulta con
+tracking. Al alcanzar el máximo configurado en `AuthOptions`, la cuenta queda
+bloqueada temporalmente; un login exitoso reinicia el contador y el bloqueo.
+Además, el endpoint de login utiliza una política de rate limiting para limitar
+la cantidad de solicitudes recibidas en una ventana de tiempo.
+
+### Renovación, rotación y cierre de sesión
+
+`AuthService.RenovarAsync` recibe un refresh token, calcula su hash y localiza
+la sesión correspondiente. Si está activa y el usuario continúa habilitado,
+genera un access token nuevo y rota el refresh token: el token anterior queda
+revocado y es reemplazado por uno nuevo dentro de la misma familia.
+
+Todos los refresh tokens derivados de un mismo login comparten `FamiliaId`. Si
+se intenta reutilizar un token ya rotado, se considera una posible filtración y
+se revoca la familia completa, sin afectar otras sesiones del mismo usuario.
+
+`CerrarSesionAsync` revoca la sesión correspondiente al refresh token y es
+idempotente. `RevocarTodasAsync` permite invalidar todos los refresh tokens
+activos de un usuario, pero todavía debe conectarse con los casos de cambio de
+contraseña, cambio de rol y desactivación.
+
+Los access tokens ya emitidos no se invalidan inmediatamente: continúan siendo
+válidos hasta expirar. Para el MVP se utilizarán access tokens cortos y se
+revocarán los refresh tokens. La invalidación inmediata mediante una versión
+de seguridad almacenada en Redis queda pospuesta.
+
+### Estado pendiente de autenticación
+
+Antes de considerar completo el flujo HTTP todavía falta:
+
+- Conectar `AuthOptions` con configuración e inyectarlo en el generador de
+  refresh tokens; actualmente su duración continúa fija en el código.
+- Revocar todas las sesiones al cambiar contraseña, cambiar rol o desactivar
+  una cuenta.
+- Proteger la rotación frente a renovaciones simultáneas mediante una
+  transacción o control de concurrencia.
+- Completar en el controller los endpoints y cookies de renovación y logout;
+  el endpoint de login y su rate limiting ya están implementados.
+- Agregar pruebas del flujo de login, rotación, reutilización y revocación.
+
+#### Deuda de seguridad: concurrencia en la rotación
+
+La rotación actual todavía no impide que dos solicitudes concurrentes intenten
+usar el mismo refresh token antes de que se persista su revocación. Para el MVP
+se acepta temporalmente este riesgo. Antes de producción debe resolverse con
+una transacción y control de concurrencia, de forma que solamente una rotación
+pueda consumir cada refresh token.
+
 
 ## Pendiente / próximos pasos
 
@@ -235,7 +330,7 @@ handler global lo captura y lo traduce a una respuesta HTTP.
 - [ ] Implementar el modelo de datos descrito arriba
 - [ ] Resolver decisiones marcadas como "a confirmar" en Reglas de negocio
 - [ ] Implementar las entidades y los DTOs
-- [ ] Implementar autenticación y autorización por rol
+- [ ] Completar endpoints, protección y pruebas de autenticación/autorización
 - [ ] Definir estrategia de almacenamiento de archivos (entregas, PDFs generados)
 - [ ] Docker (pospuesto para después del MVP)
 - [ ] CI/CD (pospuesto)

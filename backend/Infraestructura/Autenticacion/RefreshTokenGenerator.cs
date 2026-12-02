@@ -8,9 +8,7 @@ namespace CampusParticular.Infraestructura.Autenticacion;
 public sealed class RefreshTokenGenerator
     : IRefreshTokenGenerator
 {
-    private static readonly TimeSpan Duracion =
-        TimeSpan.FromDays(30);
-
+    private static readonly TimeSpan Duracion = TimeSpan.FromDays(30);
     public RefreshTokenGenerado Generar()
     {
         byte[] bytes = RandomNumberGenerator.GetBytes(64);

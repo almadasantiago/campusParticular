@@ -12,6 +12,7 @@ using CampusParticular.Modulos.Usuarios.Entidades;
 using CampusParticular.Modulos.Usuarios.Persistencia; 
 using CampusParticular.Modulos.Usuarios.Seguridad;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 
@@ -59,8 +60,22 @@ builder.Services.AddOptions<JwtOptions>().
                     ClaimTypes.Role
             };
     });
-builder.Services.AddAuthorizationBuilder()
-    .AddPolicy(
+builder.Services.AddRateLimiter(options =>
+    {
+        options.RejectionStatusCode =
+            StatusCodes.Status429TooManyRequests;
+
+        options.AddFixedWindowLimiter(
+            "Login",
+            limiter =>
+            {
+                limiter.PermitLimit = 10;
+                limiter.Window =
+                    TimeSpan.FromMinutes(1);
+                limiter.QueueLimit = 0;
+            });
+    });    
+builder.Services.AddAuthorizationBuilder().AddPolicy(
         Politicas.GestionarUsuarios,
         policy => policy.RequireAuthenticatedUser().
             RequireRole(nameof(RolUsuario.Admin))).AddPolicy(
@@ -69,7 +84,17 @@ builder.Services.AddAuthorizationBuilder()
             RequireAuthenticatedUser().RequireRole(
                 nameof(RolUsuario.Admin),
                 nameof(RolUsuario.Profesor)));
+builder.Services.AddOptions<AuthOptions>()
+.BindConfiguration(AuthOptions.Seccion)
+    .Validate(options => options.RefreshTokenDuracionDias > 0,
+        "La duración del refresh token debe ser positiva.")
+    .Validate(options => options.MaxIntentosLogin > 0,
+        "La cantidad de intentos debe ser positiva.")
+    .Validate(options => options.BloqueoMinutos > 0,
+        "La duración del bloqueo debe ser positiva.")
+.ValidateOnStart();
 builder.Services.AddScoped<IJwtTokenGenerator,JwtTokenGenerator>(); 
+builder.Services.AddSingleton<IRefreshTokenGenerator,RefreshTokenGenerator>();
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddHttpContextAccessor(); 
 builder.Services.AddScoped<IUserActual,UserActual>();  
@@ -79,6 +104,7 @@ builder.Services.AddScoped<IPasswordHasher, PasswordHasher>();
 builder.Services.AddScoped<UsuariosService>(); 
 builder.Services.AddScoped<ISesionRepositorio,SesionRepositorio>();
 builder.Services.AddProblemDetails();
+builder.Services.AddControllers();
 
 
 var app = builder.Build();
@@ -88,4 +114,6 @@ await dbContext.Database.EnsureCreatedAsync();
 app.UseExceptionHandler(); 
 app.UseAuthentication();
 app.UseAuthorization(); 
+app.MapControllers();
+app.UseRateLimiter(); 
 app.Run();
