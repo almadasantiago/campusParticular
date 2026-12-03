@@ -14,19 +14,17 @@ public sealed class UsuariosService
 private readonly IUsuarioRepositorio _repositorio;
 private readonly IPasswordHasher _passwordHasher;
 private readonly IUserActual _userActual; 
-public UsuariosService(IUsuarioRepositorio repositorio, IPasswordHasher passwordHasher, IUserActual usuarioActual)
+private readonly ISesionRepositorio _sesiones; 
+public UsuariosService(IUsuarioRepositorio repositorio, IPasswordHasher passwordHasher, IUserActual usuarioActual, ISesionRepositorio sesiones)
 {
   _repositorio = repositorio; 
   _passwordHasher = passwordHasher;
   _userActual = usuarioActual; 
+  _sesiones = sesiones; 
 }
 string noExiste = "El usuario no existe"; 
-public Task<Usuario?> BuscarPorIdAsync(Guid id, CancellationToken ct)
-  {
-    return _repositorio.BuscarUsuarioPorIdAsync(id,ct);
-  }
 
-private async Task<Usuario> GetUsuarioAsync(Guid id, CancellationToken ct)
+public async Task<Usuario> GetUsuarioAsync(Guid id, CancellationToken ct)
   {
     Usuario? usuario = await _repositorio.BuscarUsuarioPorIdAsync(id,ct); 
     return usuario ?? throw new AplicacionException
@@ -67,14 +65,24 @@ public async Task<Usuario> CrearUsuarioAsync(string correoElectronico,string pas
     return _repositorio.ListarUsuariosAsync(incluirDesactivados,ct);  
   }
 
+  public async Task RevocarSesionesAsync (Guid usuarioId, string motivo, CancellationToken ct) 
+    /// ya se que esto está en AuthService por separación de resp. 
+    /// sin embargo queda acá provisoriamente para no inyectar clases  
+  {
+    IReadOnlyList<UserSesion> sesiones = await _sesiones.BuscarActivasAsync(usuarioId,ct);
+
+    foreach (UserSesion sesion in sesiones)
+    {
+        sesion.Revocar(motivo); 
+    }
+  }
   public async Task CambiarPasswordAsync(Guid Id, string PasswordActual, 
       string PasswordNueva, CancellationToken ct)
   {
     Usuario? usuario = await _repositorio.BuscarUsuarioPorIdAsync(Id,ct); 
     if (usuario is null)
     {
-      throw new AplicacionException
-        (TipoError.NoEncontrado,noExiste);  
+      throw new AplicacionException(TipoError.NoEncontrado,noExiste);  
     }
 
     if (!_passwordHasher.Verificar(PasswordActual, usuario.HashPassword))
@@ -86,6 +94,7 @@ public async Task<Usuario> CrearUsuarioAsync(string correoElectronico,string pas
     ValidarPassword(PasswordNueva);
     string nuevoHashPassword = _passwordHasher.Hashear(PasswordNueva);
     usuario.ActualizarPassword(nuevoHashPassword);
+    await RevocarSesionesAsync(usuario.Id,"Se cambió la contraseña",ct); 
     await _repositorio.GuardarCambiosAsync(ct);
   }
 
@@ -131,8 +140,21 @@ public async Task CambiarRolAsync(Guid usuarioId, RolUsuario nuevoRol, Cancellat
 
     Usuario usuario= await GetUsuarioAsync(usuarioId, ct);
     usuario.CambiarRol(nuevoRol); 
+    await RevocarSesionesAsync(usuario.Id,"Cambio de rol",ct); 
     await _repositorio.GuardarCambiosAsync(ct);  
 
+  }
+
+  public async Task DesactivarAsync(Guid usuarioId, CancellationToken ct)
+  {
+    if (_userActual.Id == usuarioId)
+    {
+      throw new AplicacionException(TipoError.ReglaDeNegocio,"Un usuario no puede desactivarse a si mismo"); 
+    }
+      Usuario usuario= await GetUsuarioAsync(usuarioId,ct); 
+      usuario.Desactivar(); 
+      await RevocarSesionesAsync(usuario.Id,"Desactivación de usuario",ct); 
+    await _repositorio.GuardarCambiosAsync(ct); 
   }
 
 

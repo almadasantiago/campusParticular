@@ -114,6 +114,6 @@ await dbContext.Database.EnsureCreatedAsync();
 app.UseExceptionHandler(); 
 app.UseAuthentication();
 app.UseAuthorization(); 
-app.MapControllers();
 app.UseRateLimiter(); 
+app.MapControllers();
 app.Run();

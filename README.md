@@ -274,12 +274,6 @@ expiración, revocación, reemplazo y motivo de revocación. Esto permite manten
 varias sesiones por usuario sin almacenar refresh tokens utilizables en la
 base de datos.
 
-Los intentos fallidos se registran sobre el usuario mediante una consulta con
-tracking. Al alcanzar el máximo configurado en `AuthOptions`, la cuenta queda
-bloqueada temporalmente; un login exitoso reinicia el contador y el bloqueo.
-Además, el endpoint de login utiliza una política de rate limiting para limitar
-la cantidad de solicitudes recibidas en una ventana de tiempo.
-
 ### Renovación, rotación y cierre de sesión
 
 `AuthService.RenovarAsync` recibe un refresh token, calcula su hash y localiza
@@ -298,8 +292,9 @@ contraseña, cambio de rol y desactivación.
 
 Los access tokens ya emitidos no se invalidan inmediatamente: continúan siendo
 válidos hasta expirar. Para el MVP se utilizarán access tokens cortos y se
-revocarán los refresh tokens. La invalidación inmediata mediante una versión
-de seguridad almacenada en Redis queda pospuesta.
+revocarán los refresh tokens. 
+Posteriormente se implemetnará la invalidación inmediata mediante una versión
+de seguridad almacenada en Redis, por ahora queda pospuesta.
 
 ### Estado pendiente de autenticación
 
@@ -311,17 +306,11 @@ Antes de considerar completo el flujo HTTP todavía falta:
   una cuenta.
 - Proteger la rotación frente a renovaciones simultáneas mediante una
   transacción o control de concurrencia.
-- Completar en el controller los endpoints y cookies de renovación y logout;
-  el endpoint de login y su rate limiting ya están implementados.
+- Incorporar rate limiting para el endpoint de login.
+- Registrar intentos fallidos y aplicar bloqueo temporal por cuenta.
+- Implementar el controller de autenticación y las cookies seguras para login,
+  renovación y logout.
 - Agregar pruebas del flujo de login, rotación, reutilización y revocación.
-
-#### Deuda de seguridad: concurrencia en la rotación
-
-La rotación actual todavía no impide que dos solicitudes concurrentes intenten
-usar el mismo refresh token antes de que se persista su revocación. Para el MVP
-se acepta temporalmente este riesgo. Antes de producción debe resolverse con
-una transacción y control de concurrencia, de forma que solamente una rotación
-pueda consumir cada refresh token.
 
 
 ## Pendiente / próximos pasos
