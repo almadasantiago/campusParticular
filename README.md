@@ -12,20 +12,77 @@
 
 Docker y CI/CD quedan pospuestos hasta después del MVP funcional.
 
-### Estructura de carpetas (frontend)
+### Arquitectura del frontend
 
-```
+El frontend se organizará por funcionalidad, separando la presentación, el
+estado compartido y la comunicación con la API. Esta estructura es el objetivo:
+las carpetas y archivos se crearán a medida que sean necesarios.
+
+```text
 src/
-├── store/
-│   ├── store.ts
-│   ├── slices/
-│   └── hooks.ts
-├── api/
-├── types/
-├── components/
-├── pages/
-└── routes/
+├── app/                 # Configuración de la aplicación, rutas y store
+├── features/
+│   └── auth/            # Funcionalidad y comunicación de autenticación
+├── pages/               # Páginas, como inicio y login
+├── components/          # Componentes compartidos entre funcionalidades
+├── styles/              # Variables y estilos globales compartidos
+└── main.tsx             # Punto de entrada
 ```
+
+Las páginas componen la interfaz; cada funcionalidad agrupa su lógica, tipos y
+acceso a la API según sea necesario. Los componentes compartidos no deben
+concentrar lógica específica de una funcionalidad. No se crearán capas vacías
+ni abstracciones anticipadas sin una necesidad concreta.
+
+#### Estado
+
+Se utilizará **Redux Toolkit**, junto con React Redux, para el estado compartido
+de la aplicación, por ejemplo el estado de la sesión. El estado que solo usa un
+componente, como los campos del formulario de login, permanecerá local. Redux
+Toolkit y React Redux ya están instalados.
+
+#### Estilos y colores
+
+Se centralizarán los colores de la aplicación en un archivo de variables CSS
+compartido dentro de `src/styles/`, con nombres semánticos según su uso (por
+ejemplo, fondo, texto y color principal). Los estilos de páginas y componentes
+utilizarán esas variables mediante `var(...)` en lugar de repetir valores de
+color. La paleta y el archivo compartido quedan pendientes de definición e
+implementación; los estilos iniciales de Vite no constituyen la paleta final.
+
+#### Estado actual y próximos pasos del frontend
+
+La base de Redux está configurada, pero todavía no existe un flujo de
+autenticación conectado al backend:
+
+- `src/app/store.ts` registra el reducer `auth`; `src/app/hooks.ts` expone
+  `useAppSelector` y `useAppDispatch` tipados. `src/main.tsx` proporciona el
+  store a la aplicación mediante `Provider`.
+- `src/features/auth/authSlice.ts` define los estados `checking`,
+  `authenticated` y `unauthenticated`, además de las acciones para cambiar
+  entre ellos. El estado inicial es `checking`.
+- `Header` incluye `Navbar`. Este último consulta el estado de autenticación y
+  define qué enlaces mostrar; el botón de cierre de sesión aún no tiene acción.
+- `App.tsx` todavía muestra la plantilla de Vite. `HomePage` está vacía y
+  `LoginPage` aún no tiene interfaz; estas páginas y el encabezado no están
+  conectados a la aplicación visible.
+
+Pendiente:
+
+- [ ] Crear las interfaces de bienvenida y login, configurar las rutas e
+      integrar el encabezado y la navegación.
+- [ ] Conectar el formulario de login al backend, gestionar carga y errores,
+      y actualizar Redux solo tras una respuesta válida.
+- [ ] Comprobar la sesión al iniciar la aplicación mediante renovación y
+      resolver el estado `checking`; contemplar cookies, credenciales y la
+      configuración necesaria entre frontend y backend.
+- [ ] Conectar el cierre de sesión al backend y actualizar el estado; definir
+      cómo manejar el access token sin guardar contraseñas en Redux.
+- [ ] Restringir las rutas que lo requieran y mantener la autorización en el
+      backend: ocultar enlaces no protege los recursos.
+- [ ] Definir la paleta y crear el archivo compartido de variables CSS.
+- [ ] Agregar pruebas de los estados de sesión, navegación y flujos de
+      autenticación.
 
 ## Decisiones técnicas relevantes
 
@@ -266,8 +323,8 @@ correcto:
 3. Se almacena únicamente el hash SHA-256 del refresh token.
 4. Se crea una `UserSesion` asociada al usuario y a una familia de tokens.
 5. Se devuelve un `LoginResult` con el access token y el refresh token. El
-   futuro controller deberá devolver el access token en el cuerpo y colocar el
-   refresh token en una cookie `HttpOnly`, `Secure` y con `SameSite` explícito.
+   controller devuelve el access token en el cuerpo y coloca el refresh token
+   en una cookie `HttpOnly`, `Secure` y `SameSite=Lax`.
 
 La entidad `UserSesion` conserva el usuario, familia, hash, creación,
 expiración, revocación, reemplazo y motivo de revocación. Esto permite mantener
@@ -308,8 +365,8 @@ Antes de considerar completo el flujo HTTP todavía falta:
   transacción o control de concurrencia.
 - Incorporar rate limiting para el endpoint de login.
 - Registrar intentos fallidos y aplicar bloqueo temporal por cuenta.
-- Implementar el controller de autenticación y las cookies seguras para login,
-  renovación y logout.
+- Verificar el flujo HTTP del controller y sus cookies para login, renovación
+  y logout, incluida su integración con el frontend.
 - Agregar pruebas del flujo de login, rotación, reutilización y revocación.
 
 

@@ -5,7 +5,6 @@ using CampusParticular.Modulos.Usuarios;
 using CampusParticular.Modulos.Usuarios.Entidades;
 using CampusParticular.Modulos.Usuarios.Persistencia;
 using CampusParticular.Modulos.Usuarios.Seguridad;
-using Microsoft.VisualBasic;
 
 namespace CampusParticular.Modulos.Usuarios;
 
