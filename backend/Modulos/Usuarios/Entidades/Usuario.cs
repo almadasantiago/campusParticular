@@ -14,6 +14,7 @@ public class Usuario
   public DateTimeOffset FechaCreado { get; }
   public DateTimeOffset FechaActualizado { get; set; }
   public DateTimeOffset? FechaDesactivado { get; set; }
+  public int VersionSeguridad { get; private set; }
 
   public Usuario(string correoElectronico, string hashPassword, string nombre, string apellido, RolUsuario rol)
   {
@@ -42,6 +43,7 @@ public class Usuario
     ArgumentException.ThrowIfNullOrWhiteSpace(nuevoHashPassword);
     HashPassword = nuevoHashPassword;
     FechaActualizado = DateTimeOffset.UtcNow;
+    InvalidarCredenciales();
   }
 
 private static string ValidarCampo(string valor, string nombreCampo)
@@ -79,7 +81,8 @@ public void CambiarRol(RolUsuario nuevoRol)
     if (verificarActivo())
     {
       Rol=nuevoRol;
-      FechaActualizado=DateTimeOffset.UtcNow; 
+      FechaActualizado=DateTimeOffset.UtcNow;
+      InvalidarCredenciales(); 
     }
   } 
 
@@ -90,6 +93,7 @@ public void Desactivar()
         Activo=false; 
         FechaActualizado=DateTimeOffset.UtcNow; 
         FechaDesactivado=DateTimeOffset.UtcNow;
+        InvalidarCredenciales();
     }
   }
 
@@ -100,9 +104,14 @@ public void Desactivar()
       Activo = true;
       FechaDesactivado=null; 
       FechaActualizado=DateTimeOffset.UtcNow; 
+      InvalidarCredenciales();
     } 
   }
-
+  public void InvalidarCredenciales()
+  {
+    VersionSeguridad++;
+    FechaActualizado = DateTimeOffset.UtcNow;
+  }
 
 }
 

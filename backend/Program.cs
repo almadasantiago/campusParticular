@@ -39,6 +39,18 @@ builder.Services.AddOptions<JwtOptions>().
         JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
+        options.Events = new JwtBearerEvents
+            {
+                OnTokenValidated = context =>
+                {
+                    SecurityVersionTokenValidator validator =
+                        context.HttpContext.RequestServices
+                            .GetRequiredService<
+                                SecurityVersionTokenValidator>();
+
+                    return validator.ValidarAsync(context);
+                }
+            };
         options.MapInboundClaims = false;
         options.TokenValidationParameters =
             new TokenValidationParameters
@@ -93,6 +105,16 @@ builder.Services.AddOptions<AuthOptions>()
     .Validate(options => options.BloqueoMinutos > 0,
         "La duración del bloqueo debe ser positiva.")
 .ValidateOnStart();
+builder.Services.AddStackExchangeRedisCache(options =>
+{
+    options.Configuration =
+        builder.Configuration
+            .GetConnectionString("Redis");
+    options.InstanceName =
+        "CampusParticular:";
+});
+builder.Services.AddScoped<ISecurityVersionStore,RedisSecurityVersionStore>();
+builder.Services.AddScoped<SecurityVersionTokenValidator>();
 builder.Services.AddScoped<IJwtTokenGenerator,JwtTokenGenerator>(); 
 builder.Services.AddSingleton<IRefreshTokenGenerator,RefreshTokenGenerator>();
 builder.Services.AddScoped<AuthService>();

@@ -1,6 +1,7 @@
 using CampusParticular.Excepciones;
 using CampusParticular.Infraestructura.Autenticacion;
 using CampusParticular.Modulos.Autenticacion;
+using CampusParticular.Modulos.Autenticacion.Seguridad;
 using CampusParticular.Modulos.Usuarios;
 using CampusParticular.Modulos.Usuarios.Entidades;
 using CampusParticular.Modulos.Usuarios.Persistencia;
@@ -14,12 +15,16 @@ private readonly IUsuarioRepositorio _repositorio;
 private readonly IPasswordHasher _passwordHasher;
 private readonly IUserActual _userActual; 
 private readonly ISesionRepositorio _sesiones; 
-public UsuariosService(IUsuarioRepositorio repositorio, IPasswordHasher passwordHasher, IUserActual usuarioActual, ISesionRepositorio sesiones)
+private readonly ISecurityVersionStore _securityVersionStore;
+public UsuariosService(IUsuarioRepositorio repositorio, IPasswordHasher passwordHasher, 
+  IUserActual usuarioActual, ISesionRepositorio sesiones, 
+  ISecurityVersionStore securityVersionStore)
 {
   _repositorio = repositorio; 
   _passwordHasher = passwordHasher;
   _userActual = usuarioActual; 
   _sesiones = sesiones; 
+  _securityVersionStore = securityVersionStore; 
 }
 string noExiste = "El usuario no existe"; 
 
@@ -95,6 +100,7 @@ public async Task<Usuario> CrearUsuarioAsync(string correoElectronico,string pas
     usuario.ActualizarPassword(nuevoHashPassword);
     await RevocarSesionesAsync(usuario.Id,"Se cambió la contraseña",ct); 
     await _repositorio.GuardarCambiosAsync(ct);
+    await _securityVersionStore.GuardarAsync(usuario.Id,usuario.VersionSeguridad,ct);
   }
 
 private static void ValidarPassword(string password)
@@ -141,7 +147,7 @@ public async Task CambiarRolAsync(Guid usuarioId, RolUsuario nuevoRol, Cancellat
     usuario.CambiarRol(nuevoRol); 
     await RevocarSesionesAsync(usuario.Id,"Cambio de rol",ct); 
     await _repositorio.GuardarCambiosAsync(ct);  
-
+    await _securityVersionStore.GuardarAsync(usuario.Id,usuario.VersionSeguridad,ct);
   }
 
   public async Task DesactivarAsync(Guid usuarioId, CancellationToken ct)
@@ -153,7 +159,8 @@ public async Task CambiarRolAsync(Guid usuarioId, RolUsuario nuevoRol, Cancellat
       Usuario usuario= await GetUsuarioAsync(usuarioId,ct); 
       usuario.Desactivar(); 
       await RevocarSesionesAsync(usuario.Id,"Desactivación de usuario",ct); 
-    await _repositorio.GuardarCambiosAsync(ct); 
+    await _repositorio.GuardarCambiosAsync(ct);
+    await _securityVersionStore.GuardarAsync(usuario.Id,usuario.VersionSeguridad,ct); 
   }
 
 

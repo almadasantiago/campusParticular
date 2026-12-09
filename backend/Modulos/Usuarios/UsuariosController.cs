@@ -1,3 +1,4 @@
+using CampusParticular.Infraestructura.Autorizacion;
 using CampusParticular.Modulos.Autenticacion;
 using CampusParticular.Modulos.Usuarios.DTOs;
 using CampusParticular.Modulos.Usuarios.Entidades;
@@ -61,6 +62,39 @@ namespace CampusParticular.Modulos.Usuarios
 
         return NoContent();         
     }
+
+    [Authorize(Policy = Politicas.GestionarUsuarios)]
+    [HttpGet]
+    public async Task<ActionResult<IReadOnlyList<UsuarioResponse>>> Listar(
+        [FromQuery] bool incluirDesactivados, CancellationToken ct)
+        {
+            IReadOnlyList<Usuario> usuarios = await usuariosService.ListarAsync(incluirDesactivados,ct); 
+            IReadOnlyList<UsuarioResponse> respuesta = 
+            usuarios.
+                Select(UsuarioResponse.Desde).
+                ToList();
+            return Ok(respuesta); 
+        }
+    
+    [Authorize(Policy = Politicas.GestionarUsuarios)]
+    [HttpPatch("{usuarioId:guid}/rol")]
+    public async Task<ActionResult<UsuarioResponse>> CambiarRol(Guid usuarioId,
+        CambiarRolRequest request, CancellationToken ct)
+    {   
+        await usuariosService.CambiarRolAsync(usuarioId,request.NuevoRol,ct); 
+
+        return NoContent(); 
+    }
+
+    [Authorize(Policy = Politicas.GestionarUsuarios)]
+    [HttpPatch("{usuarioId:guid}/desactivar")]
+    public async Task<IActionResult> Desactivar(Guid usuarioId,CancellationToken ct)
+    {
+        await usuariosService.DesactivarAsync(usuarioId,ct);
+
+        return NoContent();
+    }
+
 
 
 }
