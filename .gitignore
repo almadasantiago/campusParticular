@@ -1,4 +1,40 @@
-.opencode
-.atl
-.backend/agents
-.backend/node_modules
+.opencode/
+.atl/
+
+**/bin/
+**/obj/
+**/TestResults/
+*.user
+*.suo
+.vs/
+
+**/node_modules/
+**/dist/
+**/dist-ssr/
+*.tsbuildinfo
+
+# Local SQLite data
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+
+# Local settings and secrets
+.env
+.env.*
+!.env.example
+appsettings.Development.json
+appsettings.*.local.json
+
+# Logs and editor files
+logs/
+*.log
+.idea/
+.vscode/
+!.vscode/extensions.json
+.DS_Store
