@@ -17,13 +17,8 @@ namespace CampusParticular.Modulos.Usuarios
     [HttpGet("me")]
     public async Task<ActionResult<UsuarioResponse>> ObtenerActual(CancellationToken ct)
     {
-    Usuario? usuario = await usuariosService.GetUsuarioAsync(usuarioActual.Id,ct);
-    if (usuario is null) 
-    {
-    return NotFound();
-    }
-    
-    return Ok(UsuarioResponse.Desde(usuario));
+        Usuario usuario = await usuariosService.GetUsuarioAsync(usuarioActual.Id,ct);
+        return Ok(UsuarioResponse.Desde(usuario));
     }
 
     [AllowAnonymous]
@@ -37,6 +32,17 @@ namespace CampusParticular.Modulos.Usuarios
             request.Apellido,ct); 
 
         return Created($"/api/usuarios/{usuario.Id}", UsuarioResponse.Desde(usuario));
+    }
+
+    [Authorize(Policy = Politicas.GestionarUsuarios)]
+    [HttpGet("{usuarioId:guid}")]
+    public async Task<ActionResult<UsuarioResponse>>
+        ObtenerPorId(Guid usuarioId, CancellationToken ct)
+    {
+        Usuario usuario =
+            await usuariosService.GetUsuarioAsync(usuarioId,ct);
+
+        return Ok(UsuarioResponse.Desde(usuario));
     }
 
     [HttpPatch("me/perfil")]
@@ -78,7 +84,7 @@ namespace CampusParticular.Modulos.Usuarios
     
     [Authorize(Policy = Politicas.GestionarUsuarios)]
     [HttpPatch("{usuarioId:guid}/rol")]
-    public async Task<ActionResult<UsuarioResponse>> CambiarRol(Guid usuarioId,
+    public async Task<IActionResult> CambiarRol(Guid usuarioId,
         CambiarRolRequest request, CancellationToken ct)
     {   
         await usuariosService.CambiarRolAsync(usuarioId,request.NuevoRol,ct); 
@@ -94,7 +100,14 @@ namespace CampusParticular.Modulos.Usuarios
 
         return NoContent();
     }
-
+        
+//    [Authorize(Policy = Politicas.GestionarUsuarios)]
+//    [HttpPatch("{usuarioId:guid}/reactivar")]
+//    public async Task<IActionResult> Reactivar(Guid usuarioId, CancellationToken ct)
+//    {
+//        await usuariosService.ReactivarAsync(usuarioId,ct);
+//        return NoContent();
+//   }
 
 
 }

@@ -37,9 +37,9 @@ public sealed class JwtTokenGenerator(
             new Claim(
                 ClaimTypes.Role,
                 usuario.Rol.ToString()),
-            new Claim(
-                "security_version",
-                usuario.VersionSeguridad.ToString()),
+                new Claim(
+                    SecurityVersionTokenValidator.ClaimName,
+                    usuario.VersionSeguridad.ToString()),
             new Claim(
                 JwtRegisteredClaimNames.Jti,
                 Guid.NewGuid().ToString())

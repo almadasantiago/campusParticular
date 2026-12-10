@@ -235,149 +235,308 @@ Entidades principales:
 - Plantilla del PDF: fija/hardcodeada para el MVP (sin selección ni carga de
   plantillas personalizadas por ahora).
 
-## IMPLEMENTACIÓN 
+## Implementación actual
 
-## BACKEND 
-## Flujo Usuarios
+## Backend
 
-### Manejo global de excepciones
+El backend está organizado por módulos funcionales. `Modulos/Usuarios` y
+`Modulos/Autenticacion` contienen los casos de uso, DTOs, entidades e
+interfaces propias de cada módulo. `Infraestructura` contiene las
+implementaciones dependientes de ASP.NET Core, Entity Framework Core, Redis y
+el protocolo HTTP.
 
-El backend centraliza la conversión de excepciones a respuestas HTTP mediante
-`GlobalExceptionHandler`, ubicado en `backend/Infraestructura/Http`. De esta
-forma, los controllers no necesitan repetir bloques `try/catch` para los
-errores esperados de la aplicación.
+Esta separación permite que las reglas de negocio no dependan directamente de
+detalles como `HttpContext`, cookies o el cliente de Redis. El proyecto todavía
+se ejecuta como un único servicio y un único ensamblado; la división es lógica,
+no implica microservicios.
 
-Los services y las entidades detectan los problemas y lanzan una
-`AplicacionException`, indicando su categoría mediante `TipoError` y agregando
-un mensaje descriptivo:
+### Responsabilidades por capa
 
-```csharp
-throw new AplicacionException(
-    TipoError.NoEncontrado,
-    "El usuario no existe.");
-```
+- Los **controllers** traducen HTTP a llamadas de aplicación: rutas,
+  autorización, lectura de cookies, DTOs y códigos de respuesta.
+- Los **services** coordinan los casos de uso y sus dependencias.
+- Las **entidades** conservan estado y protegen invariantes del dominio.
+- Los **repositorios** encapsulan el acceso y la persistencia con EF Core.
+- `Infraestructura` implementa cuestiones técnicas como JWT, Redis, hashing,
+  usuario actual y respuestas de error.
 
-La excepción se propaga hasta `GlobalExceptionHandler`, que utiliza su tipo
-para generar una respuesta con formato `ProblemDetails`. El mapeo actual es:
+Los controllers no consultan directamente la base de datos ni contienen reglas
+de negocio. Los services tampoco reciben `HttpContext`: cuando necesitan saber
+quién ejecuta la acción utilizan `IUserActual`.
 
-- `NoEncontrado`: HTTP 404.
-- `Conflicto`: HTTP 409.
-- `Validacion` y `ReglaDeNegocio`: HTTP 400.
-- `ArgumentException`: HTTP 400.
-- Cualquier excepción no contemplada: HTTP 500 con un mensaje genérico; el
-  detalle técnico se registra en los logs y no se expone al cliente.
+### Persistencia
 
-Para activar el handler personalizado debe registrarse junto con
-`ProblemDetails` antes de construir la aplicación:
+La persistencia actual utiliza SQLite mediante `CampusDbContext`. Al iniciar,
+la aplicación ejecuta `EnsureCreatedAsync()`. Esto simplifica el desarrollo
+inicial, pero no reemplaza una estrategia de migraciones y no es apropiado para
+evolucionar el esquema de una base de producción.
 
-```csharp
-builder.Services.AddProblemDetails();
-builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
-```
+Los repositorios distinguen entre consultas de solo lectura, que pueden usar
+`AsNoTracking`, y búsquedas destinadas a modificar entidades, que deben quedar
+trackeadas por EF Core hasta `GuardarCambiosAsync`. El repositorio es responsable
+de construir la consulta; el service decide qué operación necesita el caso de
+uso.
 
-También debe agregarse al pipeline HTTP después de `builder.Build()`:
+## Módulo de usuarios
 
-```csharp
-app.UseExceptionHandler();
-```
+### Entidad y service
 
-La división de responsabilidades queda de la siguiente manera: el service o la
-entidad detecta y lanza el error, el controller permite que se propague y el
-handler global lo captura y lo traduce a una respuesta HTTP.
+`Usuario` concentra los datos de cuenta y las operaciones de dominio:
 
-### Autenticación y autorización
+- actualización de perfil y contraseña;
+- cambio de rol;
+- activación y desactivación;
+- estado activo y fechas asociadas;
+- incremento de `VersionSeguridad` ante cambios sensibles.
 
-El backend utiliza autenticación JWT Bearer. Un access token válido identifica
-al usuario mediante claims y ASP.NET Core construye `HttpContext.User` en cada
-petición. Los claims emitidos actualmente incluyen el identificador del
-usuario, correo electrónico, rol y un identificador único del token (`jti`).
+`UsuariosService` implementa actualmente:
 
-La configuración JWT se toma desde la sección `Jwt` de `appsettings.json`:
+- obtención por identificador;
+- búsquedas auxiliares por correo y por nombre/apellido;
+- registro de estudiantes;
+- listado de usuarios activos o inclusión opcional de desactivados;
+- actualización del perfil propio;
+- cambio de contraseña verificando primero la contraseña actual;
+- cambio de rol por un administrador;
+- desactivación por un administrador;
+- revocación de sesiones asociada a cambios sensibles.
 
-- `Issuer`: emisor esperado del token.
-- `Audience`: aplicación destinataria.
-- `DuracionMinutos`: vigencia del access token.
-- `SigningKey`: clave de firma; no se versiona en `appsettings.json` y debe
-  proporcionarse mediante User Secrets en desarrollo o un gestor de secretos
-  en producción.
+Las contraseñas nunca se guardan en texto plano. `IPasswordHasher` abstrae el
+hashing para que el service no dependa de un algoritmo concreto. El registro
+público crea solamente usuarios con rol `Estudiante`; elevar permisos es una
+operación administrativa independiente.
 
-La API valida la firma, emisor, audiencia y expiración. En el pipeline,
-`UseAuthentication()` se ejecuta antes de `UseAuthorization()`.
+El cambio de contraseña, el cambio de rol y la desactivación realizan tres
+acciones relacionadas:
 
-La autorización se expresa mediante políticas. `GestionarUsuarios` requiere el
-rol `Admin`, mientras que `DictarCursos` admite `Admin` o `Profesor`. Las reglas
-que dependen del recurso o del dominio, por ejemplo impedir que un usuario
-cambie su propio rol, permanecen en los services o entidades. `IUserActual`
-expone de forma abstracta el identificador del usuario autenticado sin acoplar
-los services directamente a `HttpContext`.
+1. modifican el usuario e incrementan su versión de seguridad;
+2. revocan sus refresh tokens activos;
+3. guardan primero la base y luego publican la versión nueva en Redis.
 
-### Login y persistencia de sesiones
+Se guarda primero la fuente de verdad persistente para evitar que Redis anuncie
+una versión que la base todavía no confirmó. No existe una transacción
+distribuida entre SQLite y Redis, por lo que esta coordinación debe revisarse
+si el sistema requiere garantías más estrictas.
 
-`AuthService.LoginAsync` normaliza el correo, verifica el hash de la contraseña
-y rechaza con una respuesta genérica tanto las credenciales inválidas como los
-usuarios desactivados, evitando revelar el estado de una cuenta. Si el login es
-correcto:
+Las restricciones que dependen del actor, como impedir que un administrador se
+cambie su propio rol o se desactive a sí mismo, se validan en el service. Una
+política confirma que el actor sea administrador; el service confirma que la
+acción concreta sea válida para ese recurso.
 
-1. Se genera un access token JWT de corta duración.
-2. Se genera criptográficamente un refresh token.
-3. Se almacena únicamente el hash SHA-256 del refresh token.
-4. Se crea una `UserSesion` asociada al usuario y a una familia de tokens.
-5. Se devuelve un `LoginResult` con el access token y el refresh token. El
-   controller devuelve el access token en el cuerpo y coloca el refresh token
-   en una cookie `HttpOnly`, `Secure` y `SameSite=Lax`.
+### UsuariosController
 
-La entidad `UserSesion` conserva el usuario, familia, hash, creación,
-expiración, revocación, reemplazo y motivo de revocación. Esto permite mantener
-varias sesiones por usuario sin almacenar refresh tokens utilizables en la
-base de datos.
+`UsuariosController` usa la ruta base `/api/usuarios` y exige autenticación por
+defecto. Sus endpoints actuales son:
 
-### Renovación, rotación y cierre de sesión
+| Método y ruta | Acceso | Función |
+| --- | --- | --- |
+| `POST /api/usuarios/registro` | Anónimo | Registra un estudiante. |
+| `GET /api/usuarios/me` | Autenticado | Devuelve el usuario actual. |
+| `PATCH /api/usuarios/me/perfil` | Autenticado | Actualiza nombre y apellido propios. |
+| `PATCH /api/usuarios/me/password` | Autenticado | Cambia la contraseña propia. |
+| `GET /api/usuarios/{usuarioId}` | Política `GestionarUsuarios` | Obtiene un usuario por ID. |
+| `GET /api/usuarios?incluirDesactivados=true|false` | Política `GestionarUsuarios` | Lista usuarios. |
+| `PATCH /api/usuarios/{usuarioId}/rol` | Política `GestionarUsuarios` | Cambia el rol. |
+| `PATCH /api/usuarios/{usuarioId}/desactivar` | Política `GestionarUsuarios` | Desactiva la cuenta. |
 
-`AuthService.RenovarAsync` recibe un refresh token, calcula su hash y localiza
-la sesión correspondiente. Si está activa y el usuario continúa habilitado,
-genera un access token nuevo y rota el refresh token: el token anterior queda
-revocado y es reemplazado por uno nuevo dentro de la misma familia.
+`UsuarioResponse` evita exponer el hash de contraseña y desacopla el contrato
+HTTP de la entidad persistida. La reactivación está contemplada en el dominio,
+pero su caso de uso y endpoint todavía no están habilitados. El listado tampoco
+está paginado todavía.
 
-Todos los refresh tokens derivados de un mismo login comparten `FamiliaId`. Si
-se intenta reutilizar un token ya rotado, se considera una posible filtración y
-se revoca la familia completa, sin afectar otras sesiones del mismo usuario.
+## Autenticación y autorización
 
-`CerrarSesionAsync` revoca la sesión correspondiente al refresh token y es
-idempotente. `RevocarTodasAsync` permite invalidar todos los refresh tokens
-activos de un usuario, pero todavía debe conectarse con los casos de cambio de
-contraseña, cambio de rol y desactivación.
+### JWT y políticas
 
-Los access tokens ya emitidos no se invalidan inmediatamente: continúan siendo
-válidos hasta expirar. Para el MVP se utilizarán access tokens cortos y se
-revocarán los refresh tokens. 
-Posteriormente se implemetnará la invalidación inmediata mediante una versión
-de seguridad almacenada en Redis, por ahora queda pospuesta.
+La API utiliza JWT Bearer para los access tokens. Un token emitido contiene,
+entre otros datos, el identificador del usuario, correo, rol, `jti` y el claim
+`security_version`. ASP.NET Core valida:
 
-### Estado pendiente de autenticación
+- firma;
+- emisor (`Issuer`);
+- destinatario (`Audience`);
+- vencimiento, con una tolerancia de reloj de 30 segundos;
+- versión de seguridad mediante `SecurityVersionTokenValidator`.
 
-Antes de considerar completo el flujo HTTP todavía falta:
+Después de autenticar, ASP.NET Core construye `HttpContext.User`. La
+autorización se expresa con políticas en lugar de comparar IDs o roles en cada
+controller:
 
-- Conectar `AuthOptions` con configuración e inyectarlo en el generador de
-  refresh tokens; actualmente su duración continúa fija en el código.
-- Revocar todas las sesiones al cambiar contraseña, cambiar rol o desactivar
-  una cuenta.
-- Proteger la rotación frente a renovaciones simultáneas mediante una
-  transacción o control de concurrencia.
-- Incorporar rate limiting para el endpoint de login.
-- Registrar intentos fallidos y aplicar bloqueo temporal por cuenta.
-- Verificar el flujo HTTP del controller y sus cookies para login, renovación
-  y logout, incluida su integración con el frontend.
-- Agregar pruebas del flujo de login, rotación, reutilización y revocación.
+- `GestionarUsuarios`: requiere rol `Admin`;
+- `DictarCursos`: requiere rol `Admin` o `Profesor`.
 
+La política responde si el actor tiene permiso general. Las reglas que dependen
+del recurso permanecen en los services. Esta combinación evita duplicar
+autorización técnica y conserva las reglas del dominio cerca del caso de uso.
 
-## Pendiente / próximos pasos
+El orden relevante del pipeline es: manejo global de excepciones,
+autenticación, autorización, rate limiting y mapeo de controllers.
 
-- [ ] Definir la estructura de carpetas del backend, el ORM y la base de datos
-- [ ] Implementar el modelo de datos descrito arriba
-- [ ] Resolver decisiones marcadas como "a confirmar" en Reglas de negocio
-- [ ] Implementar las entidades y los DTOs
-- [ ] Completar endpoints, protección y pruebas de autenticación/autorización
-- [ ] Definir estrategia de almacenamiento de archivos (entregas, PDFs generados)
-- [ ] Docker (pospuesto para después del MVP)
-- [ ] CI/CD (pospuesto)
-- [ ] App mobile (pospuesto hasta tener la web funcionando)
+### Configuración y secretos
+
+`JwtOptions` toma `Issuer`, `Audience`, `SigningKey` y `DuracionMinutos` de la
+sección `Jwt`. `AuthOptions` toma la duración del refresh token y conserva las
+opciones previstas para bloqueo de login. Ambas configuraciones se validan al
+iniciar la aplicación.
+
+Los valores públicos y no sensibles están en `backend/appsettings.json`. Estos
+valores deben mantenerse fuera del repositorio:
+
+- `Jwt:SigningKey`;
+- `ConnectionStrings:Redis` cuando contiene datos de acceso.
+
+En desarrollo se cargan con .NET User Secrets asociados al `UserSecretsId` del
+proyecto. Los secrets son locales a cada computadora: al cambiar de equipo se
+deben volver a configurar por un canal seguro. En producción deben suministrarse
+como variables de entorno o desde un gestor de secretos; un archivo `.env` es
+solo una posible herramienta local y no debe versionarse.
+
+Las variables de entorno equivalentes utilizan doble guion bajo, por ejemplo
+`Jwt__SigningKey` y `ConnectionStrings__Redis`.
+
+### Flujo de login
+
+`POST /api/auth/login` es anónimo y tiene un limitador de ventana fija de 10
+solicitudes por minuto. `AuthService.LoginAsync`:
+
+1. normaliza el correo;
+2. busca al usuario y verifica la contraseña hasheada;
+3. devuelve el mismo error genérico para contraseña incorrecta, cuenta
+   inexistente o usuario desactivado, evitando revelar cuentas válidas;
+4. genera un access token JWT de corta duración;
+5. genera criptográficamente un refresh token;
+6. guarda solamente su hash SHA-256 dentro de una `UserSesion`;
+7. persiste la sesión y devuelve ambos tokens al controller.
+
+El access token se devuelve en el cuerpo mediante `TokenResponse`. El refresh
+token se escribe en la cookie `campus_refresh_token` con `HttpOnly`, `Secure`,
+`SameSite=Lax`, vencimiento explícito y alcance `/api/auth`. JavaScript no puede
+leer una cookie `HttpOnly`, lo que reduce su exposición ante XSS. `Secure`
+requiere HTTPS, también durante las pruebas reales del flujo.
+
+La vigencia del access token proviene de `Jwt:DuracionMinutos`; la del refresh
+token proviene de `Autenticacion:RefreshTokenDuracionDias`. No hay duraciones
+de sesión fijas duplicadas dentro de los generadores.
+
+### Sesiones, familias y rotación
+
+`UserSesion` representa un refresh token persistido y contiene usuario,
+`FamiliaId`, hash, creación, expiración, revocación, reemplazo y motivo. Cada
+login crea una familia nueva. Las renovaciones de ese login conservan el mismo
+`FamiliaId`, mientras que otro dispositivo o navegador puede tener otra familia.
+
+`POST /api/auth/renovar` lee la cookie y `AuthService.RenovarAsync`:
+
+1. calcula el hash y busca la sesión;
+2. confirma que la sesión esté activa y el usuario habilitado;
+3. genera un access token y un refresh token nuevos;
+4. revoca el refresh token anterior y registra cuál lo reemplazó;
+5. persiste la nueva sesión dentro de la misma familia;
+6. reemplaza la cookie.
+
+Cada refresh token se usa una sola vez. Si llega un token ya revocado por
+rotación, se interpreta como posible reutilización de un token robado y se
+revoca la familia completa. Las otras familias del usuario no se afectan.
+
+La rotación todavía necesita protección explícita frente a dos renovaciones
+simultáneas del mismo token. Sin control de concurrencia, ambas peticiones
+podrían observarlo activo antes de guardar. Antes de producción debe resolverse
+con una transacción, un token de concurrencia o una actualización atómica.
+
+### Cierre y revocación
+
+`POST /api/auth/logout` lee el refresh token, revoca la sesión si existe y
+elimina la cookie. Es intencionalmente idempotente: repetir el cierre no produce
+un error ni revela si la sesión existía.
+
+Los cambios de contraseña, rol y estado revocan todos los refresh tokens
+activos del usuario. Esto impide seguir renovando una sesión después de un
+cambio sensible. Además actualizan `VersionSeguridad`, lo que invalida los
+access tokens ya emitidos sin esperar a que venzan.
+
+Un logout normal solo revoca el refresh token de esa sesión. El access token
+actual puede seguir siendo válido hasta su vencimiento (actualmente corto). Si
+se necesita invalidación instantánea también al cerrar sesión, se deberá agregar
+una estrategia por sesión o una lista de `jti` revocados; incrementar la versión
+global cerraría todas las sesiones del usuario.
+
+## Redis e invalidación inmediata
+
+Redis se usa como almacenamiento rápido de la versión de seguridad actual de
+cada usuario; no reemplaza SQLite ni almacena la sesión completa. La interfaz
+`ISecurityVersionStore` mantiene el módulo desacoplado y
+`RedisSecurityVersionStore` la implementa mediante `IDistributedCache`.
+
+Las claves lógicas tienen la forma `security-version:{usuarioId}`. La
+configuración agrega el prefijo `CampusParticular:` y establece una expiración
+absoluta de 24 horas. La expiración evita conservar indefinidamente entradas de
+usuarios que dejaron de utilizar el sistema.
+
+El flujo en cada request autenticada es:
+
+1. JWT Bearer valida criptográficamente el token.
+2. `OnTokenValidated` delega en `SecurityVersionTokenValidator`.
+3. El validador compara `security_version` del token con la versión en Redis.
+4. Si la clave no está en caché, consulta el usuario en SQLite, verifica que
+   siga activo, toma su versión y repuebla Redis.
+5. Si las versiones difieren, el usuario no existe o está desactivado, la
+   autenticación falla.
+
+Así, Redis evita consultar SQLite para cada request protegida y permite que un
+cambio sensible invalide access tokens de forma inmediata. SQLite sigue siendo
+la fuente de verdad; un cache miss es normal y se reconstruye desde allí.
+
+Redis debe estar iniciado y accesible en la dirección configurada antes de
+levantar el backend. En desarrollo local puede ejecutarse en WSL. Haber iniciado
+Redis y confirmado su puerto no sustituye las pruebas de integración del flujo,
+que se realizarán cuando exista el frontend.
+
+La implementación actual no captura de forma especial una caída de Redis. Una
+indisponibilidad durante la validación puede hacer fallar las requests protegidas
+en lugar de consultar automáticamente la base. Es una decisión segura por
+defecto (fail closed), pero la política operativa, reintentos y observabilidad
+deben definirse antes de producción.
+
+## Manejo global de excepciones
+
+`GlobalExceptionHandler`, ubicado en `backend/Infraestructura/Http`, convierte
+las excepciones en respuestas `ProblemDetails`. Los controllers dejan que los
+errores se propaguen y no repiten bloques `try/catch`.
+
+El mapeo principal es:
+
+- `NoEncontrado`: HTTP 404;
+- `Conflicto`: HTTP 409;
+- `Validacion` y `ReglaDeNegocio`: HTTP 400;
+- `NoAutorizado`, incluidas credenciales inválidas: HTTP 401;
+- `ArgumentException`: HTTP 400;
+- error inesperado: HTTP 500 genérico, con el detalle técnico solo en logs.
+
+La responsabilidad queda dividida así: la entidad o el service detecta el
+problema, el controller no lo oculta y el handler lo traduce al protocolo HTTP.
+
+## Estado y deudas técnicas
+
+La base de autenticación está implementada: login, JWT, refresh tokens
+persistidos, cookies, rotación, detección de reutilización, logout, políticas,
+rate limiting básico, revocación por cambios sensibles e invalidación inmediata
+mediante Redis. Antes de considerar el sistema listo para producción quedan:
+
+- [ ] proteger la rotación ante renovaciones concurrentes;
+- [ ] implementar intentos fallidos y bloqueo temporal por cuenta; las opciones
+  existen, pero todavía no se consumen;
+- [ ] probar integralmente login, renovación, cookies, logout, reutilización e
+  invalidación desde el frontend y agregar pruebas automatizadas;
+- [ ] definir CORS y revisar `SameSite` según los dominios reales del frontend y
+  backend;
+- [ ] definir comportamiento, métricas y alertas ante caídas de Redis;
+- [ ] decidir si logout debe invalidar inmediatamente el access token de una
+  única sesión;
+- [ ] incorporar migraciones de base de datos cuando deje de usarse
+  `EnsureCreatedAsync` como estrategia provisional;
+- [ ] paginar los listados de usuarios y futuros endpoints de colección;
+- [ ] completar la reactivación de usuarios;
+- [ ] resolver las decisiones marcadas como "a confirmar" en las reglas de
+  negocio;
+- [ ] definir almacenamiento de archivos, Docker, CI/CD y despliegue;
+- [ ] implementar la aplicación móvil después de estabilizar la web.
